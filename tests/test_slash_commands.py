@@ -121,6 +121,63 @@ def test_undo_restores_the_recorded_file(monkeypatch, capsys, tmp_path):
     assert "Restored" in capsys.readouterr().out
 
 
+def test_skills_help_and_empty_project(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/help", "/skills", "quit"])
+
+    out = capsys.readouterr().out
+    assert "List project skills" in out
+    assert "No project skills found" in out
+    assert ".corecoder/skills/<name>/SKILL.md" in out
+    assert not (tmp_path / ".corecoder").exists()
+    assert agent.messages == []
+
+
+def test_skills_lists_descriptions_and_errors_without_running_skills(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / ".corecoder" / "skills"
+    (root / "review").mkdir(parents=True)
+    (root / "review" / "SKILL.md").write_text(
+        "---\nname: review\ndescription: [bold]代码审查[/bold]\n---\nPrivate instructions", encoding="utf-8"
+    )
+    (root / "broken").mkdir()
+    (root / "broken" / "SKILL.md").write_text("missing header")
+    agent = _agent()
+
+    repl_with(monkeypatch, agent, ["/skills", "quit"])
+
+    out = capsys.readouterr().out
+    assert "Project skills (1)" in out
+    assert "review  [bold]代码审查[/bold]" in out
+    assert "Private instructions" not in out
+    assert "Failed to load (1)" in out
+    assert "broken/SKILL.md" in out.replace("\\", "/")
+    assert "Expected ---" in out
+    assert agent.messages == []
+
+
+def test_skills_rescans_after_fix_in_same_session(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / ".corecoder" / "skills" / "review" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("missing header")
+
+    def commands():
+        yield "/skills"
+        path.write_text("---\nname: review\ndescription: Check changes\n---\nRead the code")
+        yield "/skills"
+        yield "quit"
+
+    repl_with(monkeypatch, _agent(), commands())
+
+    out = capsys.readouterr().out
+    assert out.count("Failed to load (1)") == 1
+    assert "No project skills found" not in out
+    assert "review  Check changes" in out
+
+
 def test_unknown_slash_command_never_reaches_the_model(monkeypatch, capsys):
     agent = _agent()
 

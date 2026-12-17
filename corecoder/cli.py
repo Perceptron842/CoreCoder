@@ -1,5 +1,5 @@
 """Interactive REPL - the user-facing terminal interface."""
-
+# 命令行交互入口
 import argparse
 import os
 import sys
@@ -19,6 +19,7 @@ from .llm import LLM, LiteLLM
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
 from .session import list_sessions, load_session, save_session
+from .skills import discover_skills
 from .tools import ALL_TOOLS
 
 console = Console()
@@ -292,6 +293,9 @@ def _repl(agent: Agent, config: Config):
                 for s in sessions:
                     console.print(f"  [cyan]{s['id']}[/cyan] ({s['model']}, {s['saved_at']}) {s['preview']}")
             continue
+        if user_input == "/skills":
+            _show_skills()
+            continue
         if user_input == "/mcp" or user_input.startswith("/mcp "):
             _mcp(user_input[4:].strip())
             continue
@@ -330,6 +334,25 @@ def _repl(agent: Agent, config: Config):
         except Exception as e:  # noqa: BLE001
             # keep the REPL alive no matter what chat() throws
             console.print(f"\n[red]Error: {e}[/red]")
+
+
+def _show_skills():
+    """Refresh the project skill list without sending instructions to the model."""
+    from pathlib import Path
+
+    project = Path.cwd().resolve()
+    registry = discover_skills(project)
+    if not registry.skills and not registry.errors:
+        console.print("[dim]No project skills found. Add .corecoder/skills/<name>/SKILL.md[/dim]")
+        return
+
+    console.print(f"[bold]Project skills ({len(registry.skills)})[/bold]")
+    for skill in registry.skills.values():
+        console.print(f"  {skill.name}  {skill.description}", markup=False, emoji=False, highlight=False)
+    if registry.errors:
+        console.print(f"[yellow]Failed to load ({len(registry.errors)})[/yellow]")
+        for path, error in registry.errors.items():
+            console.print(f"  {path.relative_to(project)}: {error}", markup=False, emoji=False, highlight=False)
 
 
 def _mcp(arg: str):
@@ -377,6 +400,7 @@ def _show_help():
         "  /plan          Toggle plan mode: read-only, then a plan to approve\n"
         "  /save          Save session to disk\n"
         "  /sessions      List saved sessions\n"
+        "  /skills        List project skills and loading errors\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"
         "  quit           Exit CoreCoder\n"
         "\n"
