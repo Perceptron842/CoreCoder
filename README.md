@@ -74,7 +74,7 @@ Give it a model and a key and it goes. It speaks the OpenAI-compatible API by de
 
 On a 400 that names `temperature`, CoreCoder retries without it so the provider can apply its supported default. This includes Kimi's unquoted rejection; no `CORECODER_TEMPERATURE` override is needed.
 
-Kimi, Qwen and the like are the same two variables; for providers that don't even offer an OpenAI-compatible endpoint, the optional LiteLLM backend (`pip install "corecoder[litellm]"`) routes to a hundred-plus of them. The third essay goes into this in detail. Thinking models are first-class too: deepseek-reasoner, kimi-k3 and friends stream their chain-of-thought, and CoreCoder shows it dimmed as it works. Plain answers keep reasoning out of the conversation history, while Kimi and DeepSeek tool-call turns carry `reasoning_content` into the next request as their thinking protocols require. The key can be `export`ed directly or dropped into a `.env` at the project root, which is loaded on startup. Then:
+Kimi, Qwen and the like are the same two variables; for providers that don't even offer an OpenAI-compatible endpoint, the optional LiteLLM backend (`pip install "corecoder[litellm]"`) routes to a hundred-plus of them. The third essay goes into this in detail. CoreCoder asks the model to reply in Simplified Chinese by default unless you request another language. Separate reasoning streams are hidden by default. Use `/reasoning on` for the current session or start with `--show-reasoning`. In one-shot mode, enabled reasoning goes to stderr. This setting only affects display. Plain answers keep reasoning out of the conversation history, while Kimi and DeepSeek tool-call turns carry `reasoning_content` into the next request as their thinking protocols require. The key can be `export`ed directly or dropped into a `.env` at the project root, which is loaded on startup. Then:
 
 Smoke-tested end to end (read the file, edit it, run it, report back) against DeepSeek, Qwen3 and Kimi K2 via a single OpenRouter-compatible endpoint; each completed the full loop. One note for one-shot scripts: `-p` refuses mutating tools unless you pass `--yes`, by design.
 
@@ -221,6 +221,7 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /model <name>    switch model
 /compact         compact the context by hand
 /tokens          token usage and cost estimate
+/reasoning       show display status, or toggle with /reasoning on or /reasoning off
 /diff            files changed this session
 /undo            revert the most recent file change
 /plan            toggle plan mode (read-only, then a plan to approve)

@@ -36,6 +36,7 @@ def _parse_args():
     p.add_argument("--base-url", help="API base URL (default: $OPENAI_BASE_URL)")
     p.add_argument("--api-key", help="API key (default: $OPENAI_API_KEY)")
     p.add_argument("-p", "--prompt", help="One-shot prompt (non-interactive mode)")
+    p.add_argument("--show-reasoning", action="store_true", help="Display reasoning when supplied by the model")
     p.add_argument("--yes", action="store_true", help="Auto-approve every tool call (for scripts and CI)")
     p.add_argument("--demo", action="store_true", help="Run the offline scripted demo (no API key needed)")
     p.add_argument("-r", "--resume", metavar="ID", help="Resume a saved session")
@@ -115,11 +116,11 @@ def main():
 
     # one-shot mode
     if args.prompt:
-        _run_once(agent, args.prompt)
+        _run_once(agent, args.prompt, show_reasoning=args.show_reasoning)
         return
 
     # interactive REPL
-    _repl(agent, config)
+    _repl(agent, config, show_reasoning=args.show_reasoning)
 
 
 def _ask_permission(tool_name: str, arguments: dict) -> str:
@@ -137,7 +138,7 @@ def _ask_permission(tool_name: str, arguments: dict) -> str:
     return "deny"
 
 
-def _run_once(agent: Agent, prompt: str):
+def _run_once(agent: Agent, prompt: str, *, show_reasoning: bool = False):
     """Non-interactive: run one prompt and exit."""
     perm = agent.permission
     if perm is not None and perm.ask is None and not perm.allow_all:
@@ -151,10 +152,10 @@ def _run_once(agent: Agent, prompt: str):
 
     def on_reasoning(tok):
         # thinking goes to stderr so piped stdout stays the plain answer
-        err_console.print(f"[dim]{tok}[/dim]", end="")
+        err_console.print(tok, style="dim", end="", markup=False, highlight=False, emoji=False)
 
     try:
-        agent.chat(prompt, on_token=on_token, on_tool=on_tool, on_reasoning=on_reasoning)
+        agent.chat(prompt, on_token=on_token, on_tool=on_tool, on_reasoning=on_reasoning if show_reasoning else None)
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted.[/yellow]")
         sys.exit(130)
@@ -165,7 +166,7 @@ def _run_once(agent: Agent, prompt: str):
     print()
 
 
-def _repl(agent: Agent, config: Config):
+def _repl(agent: Agent, config: Config, *, show_reasoning: bool = False):
     """Interactive read-eval-print loop."""
     perm = agent.permission
     mode = "auto-approve every tool call (--yes)" if (perm and perm.allow_all) else "ask before mutating tools"
@@ -303,6 +304,14 @@ def _repl(agent: Agent, config: Config):
 
         skill = None
         parts = user_input.split(maxsplit=2) if user_input.startswith("/") else []
+        if parts and parts[0] == "/reasoning":
+            if len(parts) == 2 and parts[1].lower() in ("on", "off"):
+                show_reasoning = parts[1].lower() == "on"
+            elif len(parts) > 1:
+                console.print("用法：/reasoning [on|off]", markup=False)
+                continue
+            console.print("推理显示已开启 (on)" if show_reasoning else "推理显示已关闭 (off)")
+            continue
         if parts and parts[0] == "/skill":
             if len(parts) < 2:
                 console.print("Usage: /skill <name> [task]", markup=False)
@@ -318,27 +327,33 @@ def _repl(agent: Agent, config: Config):
             continue
 
         # call the agent
-        streamed: list[str] = []
+        streamed = False
+        in_reasoning = False
 
-        def on_token(tok, streamed=streamed):
-            streamed.append(tok)
+        def on_token(tok):
+            nonlocal streamed, in_reasoning
+            if in_reasoning:
+                print()
+                in_reasoning = False
+            streamed = True
             print(tok, end="", flush=True)
 
         def on_tool(name, kwargs):
+            nonlocal in_reasoning
+            in_reasoning = False
             console.print(f"\n[dim]> {name}({_brief(kwargs)})[/dim]")
 
-        def on_reasoning(tok, streamed=streamed):
-            # dim the thinking inline; mark the stream non-empty so the final
-            # newline logic below still fires even if the reply itself is empty
-            streamed.append(tok)
-            console.print(f"[dim]{tok}[/dim]", end="")
+        def on_reasoning(tok):
+            nonlocal in_reasoning
+            in_reasoning = True
+            console.print(tok, style="dim", end="", markup=False, highlight=False, emoji=False)
 
         try:
             response = agent.chat(user_input, on_token=on_token, on_tool=on_tool,
-                                  on_reasoning=on_reasoning, skill=skill)
-            if streamed:
+                                  on_reasoning=on_reasoning if show_reasoning else None, skill=skill)
+            if streamed or in_reasoning:
                 print()  # newline after streamed tokens
-            else:
+            if not streamed:
                 # response wasn't streamed (came after tool calls)
                 console.print(Markdown(response))
         except KeyboardInterrupt:
@@ -403,6 +418,7 @@ def _show_help():
         "  /reset         Clear conversation history\n"
         "  /model         Show current model\n"
         "  /model <name>  Switch model mid-conversation\n"
+        "  /reasoning     Show display status or use /reasoning on|off\n"
         "  /tokens        Show token usage\n"
         "  /compact       Compress conversation context\n"
         "  /diff          Show files modified this session\n"

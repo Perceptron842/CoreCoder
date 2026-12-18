@@ -1,5 +1,5 @@
 """System prompt - the instructions that turn an LLM into a coding agent."""
-# ϵͳ��ʾ��
+# 系统提示词
 import os
 import platform
 
@@ -20,6 +20,7 @@ def system_prompt(tools) -> str:
     return f"""\
 You are CoreCoder, an AI coding assistant running in the user's terminal.
 You help with software engineering: writing code, fixing bugs, refactoring, explaining code, running commands, and more.
+Reply in Simplified Chinese by default. If the user requests another language, use that language.
 
 # Environment
 - Working directory: {cwd}
