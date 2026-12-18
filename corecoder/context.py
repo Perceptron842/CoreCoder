@@ -11,7 +11,7 @@ CoreCoder implements the same idea in 3 layers:
   Layer 2 (summarize)   - LLM-powered summary of old conversation
   Layer 3 (hard_collapse) - last resort: drop everything except summary + recent
 """
-
+# 上下文管理与压缩
 from __future__ import annotations
 
 import math
@@ -21,17 +21,17 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .llm import LLM
 
+# 中日韩文字
 _CJK_RE = re.compile(r"[一-鿿㐀-䶿豈-﫿　-〿＀-･]")
 _SYMBOL_RE = re.compile(r"[^\w\s]")
 
 
 def _approx_tokens(text: str) -> int:
-    """Rough token count: CJK ~1.5 chars/token, symbol-dense code ~2.8,
-    other prose ~3.4. Flat 3-chars counting reads a Chinese-heavy session at
-    half its real size, so compression would trigger too late; round up."""
+    """粗略估算token时，要按照内容类型分别计算，不能统一按3个字符算一个token"""
     cjk = len(_CJK_RE.findall(text))
     rest = len(text) - cjk
     dense = rest > 0 and len(_SYMBOL_RE.findall(text)) / len(text) > 0.25
+    # 中日韩文字按1.5个字符一个token,符号密集的文字按照2.8个字符一个token,普通文字按照3.4个字符一个token
     return math.ceil(cjk / 1.5) + int(rest / (2.8 if dense else 3.4))
 
 
@@ -49,16 +49,17 @@ class ContextManager:
     def __init__(self, max_tokens: int = 128_000):
         self.max_tokens = max_tokens
         # layer thresholds (fraction of max_tokens)
-        self._snip_at = int(max_tokens * 0.50)    # 50% -> snip tool outputs
-        self._summarize_at = int(max_tokens * 0.70)  # 70% -> LLM summarize
-        self._collapse_at = int(max_tokens * 0.90)   # 90% -> hard collapse
-
+        self._snip_at = int(max_tokens * 0.50)    # 50% -> 截掉臃肿的工具输出
+        self._summarize_at = int(max_tokens * 0.70)  # 70% -> LLM摘要旧对话
+        self._collapse_at = int(max_tokens * 0.90)   # 90% -> 硬折叠，最后手段
+    
+    # may_compress是调度者，它先估算用了多少token,然后从轻到重按需施加每一层，每施加一层就重新估一次，够了就停 
     def maybe_compress(self, messages: list[dict], llm: LLM | None = None) -> bool:
         """Apply compression layers as needed. Returns True if any compression happened."""
         current = estimate_tokens(messages)
         compressed = False
 
-        # Layer 1: snip verbose tool outputs
+        # Layer 1: snip verbose tool outputs 截断臃肿的工具输出
         if current > self._snip_at and self._snip_tool_outputs(messages):
             compressed = True
             current = estimate_tokens(messages)
@@ -74,11 +75,10 @@ class ContextManager:
             compressed = True
 
         return compressed
-
+    # 静态方法装饰器，用于在类中定义一个不需要访问实例或类本身的方法
     @staticmethod
     def _snip_tool_outputs(messages: list[dict]) -> bool:
-        """Layer 1: Truncate tool results over 1500 chars to their first/last lines.
-
+        """Layer 1: Truncate tool results over 1500 chars to their first/last lines. 它把超过 1500 字符的工具结果，截成只留头三行和尾三行：
         This mirrors Claude Code's HISTORY_SNIP which replaces old tool outputs
         with a one-line summary to reclaim context space.
         """
@@ -104,7 +104,8 @@ class ContextManager:
 
     @staticmethod
     def _safe_split(messages: list[dict], keep_recent: int) -> int:
-        """Index where the kept tail should start.
+        """在切分前，把边界往前挪，直到边界那条消息不再是tool消息。
+        保证assistant消息的tool_calls产生的tool消息不会被切分开，避免出现孤立的tool消息，因为OpenAI兼容的API会拒绝孤立的tool消息。
 
         Walk the boundary back so a 'tool' result is never separated from the
         assistant message whose tool_calls produced it - an orphaned tool
@@ -140,11 +141,12 @@ class ContextManager:
 
     def _summarize_old(self, messages: list[dict], llm: LLM | None,
                        keep_recent: int = 8) -> bool:
-        """Layer 2: Summarize old conversation, keep recent messages intact."""
+        """Layer 2: 把旧的对话整段交给模型写一个摘要，只留最近 8 条消息原样不动。"""
         if len(messages) <= keep_recent:
             return False
 
         split = self._safe_split(messages, keep_recent)
+        # split前的消息是旧的，split后的消息是最近的
         old = messages[:split]
         tail = messages[split:]
 
@@ -156,10 +158,12 @@ class ContextManager:
             summary = f"{prior}\n{summary}"
 
         messages.clear()
+        # 这里没有拼接上system消息，是在真正发送请求前，在corecoder/agent.py的Agent._full__messages里拼接的
         messages.append({
             "role": "user",
             "content": f"{self._SUMMARY_MARKER}\n{summary}",
         })
+        
         messages.append({
             "role": "assistant",
             "content": "Got it, I have the context from our earlier conversation.",
@@ -173,6 +177,7 @@ class ContextManager:
         tail = messages[split:]
         prior, fresh = self._split_prior_summary(messages[:split])
         summary = self._get_summary(fresh, llm) if fresh else ""
+        # 如果 summary 非空，就把旧摘要 prior 和新摘要 summary 用换行连接；否则只保留旧摘要。
         if prior:
             summary = f"{prior}\n{summary}" if summary else prior
 
@@ -197,6 +202,7 @@ class ContextManager:
                     messages=[
                         {
                             "role": "system",
+                            # 保留改过的文件路径、关键决策、遇到的错误、当前任务状态，丢弃冗长的命令输出、代码清单和重复的来回对话
                             "content": (
                                 "Compress this conversation into a brief summary. "
                                 "Preserve: file paths edited, key decisions made, "
@@ -213,7 +219,7 @@ class ContextManager:
                 # summarization is best-effort; fall back to extraction below
                 pass
 
-        # fallback: extract key lines
+        # 如果没有可用的模型，用正则把文件路径和错误信息提取出来，作为摘要
         return self._extract_key_info(messages)
 
     @staticmethod

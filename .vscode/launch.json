@@ -1,0 +1,14 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "CoreCoder: debug_agent.py",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/debug_agent.py",
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal"
+        }
+    ]
+}

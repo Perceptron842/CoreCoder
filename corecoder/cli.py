@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 
 from prompt_toolkit import prompt as pt_prompt
 from prompt_toolkit.history import FileHistory
@@ -19,7 +20,7 @@ from .llm import LLM, LiteLLM
 from .mcp import load_mcp_tools
 from .permissions import DEFAULT_STORE, Permission
 from .session import list_sessions, load_session, save_session
-from .skills import discover_skills
+from .skills import discover_skills, load_skill
 from .tools import ALL_TOOLS
 
 console = Console()
@@ -300,9 +301,20 @@ def _repl(agent: Agent, config: Config):
             _mcp(user_input[4:].strip())
             continue
 
-        # an unknown /command shouldn't be sent to the model as a prompt
-        if user_input.startswith("/"):
-            console.print(f"[yellow]Unknown command: {user_input.split()[0]} (try /help)[/yellow]")
+        skill = None
+        parts = user_input.split(maxsplit=2) if user_input.startswith("/") else []
+        if parts and parts[0] == "/skill":
+            if len(parts) < 2:
+                console.print("Usage: /skill <name> [task]", markup=False)
+                continue
+            try:
+                skill = load_skill(Path.cwd(), parts[1])
+            except (OSError, RuntimeError, ValueError) as exc:
+                console.print(f"Cannot load skill: {exc} (try /skills)", style="yellow", markup=False)
+                continue
+            user_input = parts[2] if len(parts) == 3 else ""
+        elif parts:
+            console.print(f"Unknown command: {parts[0]} (try /help)", style="yellow", markup=False)
             continue
 
         # call the agent
@@ -323,7 +335,7 @@ def _repl(agent: Agent, config: Config):
 
         try:
             response = agent.chat(user_input, on_token=on_token, on_tool=on_tool,
-                                  on_reasoning=on_reasoning)
+                                  on_reasoning=on_reasoning, skill=skill)
             if streamed:
                 print()  # newline after streamed tokens
             else:
@@ -338,8 +350,6 @@ def _repl(agent: Agent, config: Config):
 
 def _show_skills():
     """Refresh the project skill list without sending instructions to the model."""
-    from pathlib import Path
-
     project = Path.cwd().resolve()
     registry = discover_skills(project)
     if not registry.skills and not registry.errors:
@@ -401,6 +411,7 @@ def _show_help():
         "  /save          Save session to disk\n"
         "  /sessions      List saved sessions\n"
         "  /skills        List project skills and loading errors\n"
+        "  /skill <name> [task]  Run a project skill for one turn\n"
         "  /mcp           MCP server status; /mcp reconnect <name> revives a dead one\n"
         "  quit           Exit CoreCoder\n"
         "\n"

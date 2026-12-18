@@ -8,7 +8,7 @@ For providers that are NOT OpenAI-compatible (AWS Bedrock, Google Vertex,
 etc.), use the LiteLLM backend which routes to 100+ providers through a
 single unified interface. Set CORECODER_PROVIDER=litellm.
 """
-
+# 大模型接口
 import json
 import threading
 import time
@@ -71,6 +71,7 @@ _PRICING = {
     "gpt-4o": (2.5, 10),
     "gpt-4o-mini": (0.15, 0.6),
     # DeepSeek
+    "deepseek-flash":(2, 8),
     "deepseek-chat": (0.27, 1.10),
     "deepseek-reasoner": (0.55, 2.19),
     # Anthropic Claude
@@ -86,14 +87,12 @@ _PRICING = {
     "kimi-k2.5": (0.6, 3),
 }
 
-# same shape as the table above; entries here win over the built-ins
+# 
 PRICING_FILE = Path.home() / ".corecoder" / "pricing.json"
 
 
 def _load_pricing() -> dict:
-    """Built-in prices overlaid with the user's pricing.json, so a new model
-    or a price change lands without waiting for a release. A missing or
-    broken file just means the built-ins."""
+    
     pricing = dict(_PRICING)
     try:
         overrides = json.loads(PRICING_FILE.read_text(encoding="utf-8"))
@@ -137,7 +136,8 @@ class LLM:
         self.total_completion_tokens = 0
         self._usage_lock = threading.Lock()
 
-    @property
+
+    @property                                             
     def estimated_cost(self) -> float | None:
         """Rough cost estimate in USD. Returns None if the model has no known price."""
         pricing = _load_pricing().get(self.model)
@@ -163,9 +163,12 @@ class LLM:
         DeepSeek/Kimi reasoning_content is kept on tool-call turns because
         their thinking protocols require it in the following request.
         """
+      
+
         params: dict = {
             "model": self.model,
             "messages": messages,
+
             "stream": True,
             **self.extra,
         }
@@ -180,11 +183,25 @@ class LLM:
         # an unrecognized 400 re-raises instead of doubling _call_with_retry's
         # exhausted retries. LiteLLM never lands here: drop_params strips
         # unsupported keys on that path.
+        """调用不同 LLM 服务时，处理 HTTP 400 参数错误并进行兼容性降级。
+        
+        如果返回的 HTTP 400 错误明确指出了某个参数存在问题，就会针对该参数进行适配。
+        （例如，较新的 OpenAI 模型使用 max_completion_tokens 参数，并且只使用默认的 temperature 值。）
+        如果 HTTP 400 错误没有指出具体哪个参数有问题，就会尝试删除 stream_options 参数并重新请求一次。
+        这与之前的单次降级处理行为保持一致，适用于那些不明确说明原因、直接拒绝 OpenAI 扩展参数的服务器。
+        循环次数受到参数集合的限制。如果遇到无法识别的 400 错误，就会直接重新抛出异常，而不是再次重试，
+        从而避免与 _call_with_retry 已经耗尽的重试次数叠加，导致额外重试。
+        LiteLLM 不会进入这段错误处理逻辑，因为在 LiteLLM 调用路径中，drop_params 会自动移除不受支持的参数。
+        
+        """
+
+        # 加了这个，provider会在流的最后一个chunk里带回usage，里面有prompt_tokens和completion_tokens
         params["stream_options"] = {"include_usage": True}
         last_err = None
         for attempt in range(3):
             while True:
                 try:
+                    # stream_options是OpenAI的扩展，有些provider不认，此时会返回异常状态码400
                     stream = self._call_with_retry(params)
                     break
                 except BadRequestError as e:
@@ -192,6 +209,7 @@ class LLM:
                         continue
                     if "stream_options" not in params:
                         raise
+                    # 把 stream_options 去掉再试一次
                     params.pop("stream_options")
             try:
                 return self._drain(stream, on_token, on_reasoning)
@@ -215,6 +233,8 @@ class LLM:
         """Consume one stream into an LLMResponse."""
         content_parts: list[str] = []
         reasoning_parts: list[str] | None = None
+        # 因为 llm.chat() 返回的工具调用参数分散在不同的 chunk 中，所以收到以后需要拼接。
+        # 按工具调用的编号，收集拼接流式返回的工具调用数据
         tc_map: dict[int, dict] = {}  # index -> {id, name, arguments_str}
         prompt_tok = 0
         completion_tok = 0
@@ -252,7 +272,7 @@ class LLM:
                 if on_token:
                     on_token(delta.content)
 
-            # accumulate tool calls across chunks
+            # 在很多chunk中积累返回的属于同一类的工具调用
             if getattr(delta, "tool_calls", None):
                 for tc_delta in delta.tool_calls:
                     idx = tc_delta.index
@@ -269,6 +289,7 @@ class LLM:
         # parse accumulated tool calls
         parsed: list[ToolCall] = []
         for idx in sorted(tc_map):
+            # 将每个调用累积的参数字符串通过json.loads变成字典 
             raw = tc_map[idx]
             try:
                 args = json.loads(raw["args"])
@@ -289,18 +310,20 @@ class LLM:
                 "".join(reasoning_parts) if reasoning_parts is not None else None
             ),
         )
-
+    # 使用指数退避负责扛住如限流、超时、连接错误等瞬时故障
     def _call_with_retry(self, params: dict, max_retries: int = 3):
         """Retry on transient errors with exponential backoff."""
-        for attempt in range(max_retries):
+        for attempt in range(max_retries): # attempt:0 1 2
             try:
+                """llm.chat(): 将用户信息和历史对话发送给大模型，并返回大模型生成的回复。"""
                 return self.client.chat.completions.create(**params)
             except (RateLimitError, APITimeoutError, APIConnectionError):
+                # 如果当前是最后一次尝试，就把当前捕获的异常重新抛出
                 if attempt == max_retries - 1:
                     raise
                 wait = 2 ** attempt
                 time.sleep(wait)
-            except APIError as e:
+            except APIError as e: # 基类APIError可能没有status_code属性，使用getattr防止
                 # retry 5xx server errors but not 4xx; base APIError has no status_code so read it defensively
                 status_code = getattr(e, "status_code", None)
                 if status_code and status_code >= 500 and attempt < max_retries - 1:
@@ -308,7 +331,9 @@ class LLM:
                 else:
                     raise
 
-
+# 不兼容openai接口的，走litellm
+# 它继承 LLM，但绕开了父类构造函数里创建 openai client 的那步，转而把请求交给 litellm 这个库去路由。
+# litellm 支持上百个 provider
 class LiteLLM(LLM):
     """LLM backend via LiteLLM, supporting 100+ providers.
 

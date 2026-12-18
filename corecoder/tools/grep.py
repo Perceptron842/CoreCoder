@@ -1,12 +1,13 @@
 """Content search with regex support."""
-
+# 搜索文件内容
+# 首先找到需要搜索的文件，再逐行使用正则表达式匹配文件内容，最后返回匹配的文件路径：行号：匹配到的整行内容
 import re
 from pathlib import Path
 from typing import ClassVar
 
 from .base import Tool
 
-# skip these dirs to avoid noise
+# 跳过这些目录中的文件
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", "dist", "build"}
 
 
@@ -35,7 +36,9 @@ class GrepTool(Tool):
         "required": ["pattern"],
     }
 
+    # 这三个参数表示：匹配文件内容的正则表达式、要搜索的文件或目录，默认当前工作目录、搜索目录时，筛选文件名的glob规则
     def execute(self, pattern: str, path: str = ".", include: str | None = None) -> str:
+        # 先检查正则表达式是否合法 （re.compile()把字符串编译成可以反复使用的正则对象）
         try:
             regex = re.compile(pattern)
         except re.error as e:
@@ -44,7 +47,7 @@ class GrepTool(Tool):
         base = Path(path).expanduser().resolve()
         if not base.exists():
             return f"Error: {path} not found"
-
+        # 区分文件和目录，如果是文件就直接读取内容搜索，如果是目录就递归搜索目录下的文件
         if base.is_file():
             files = [base]
             scan_truncated = False
@@ -53,6 +56,7 @@ class GrepTool(Tool):
 
         scan_limit_msg = "... (5000 file scan limit reached; results may be incomplete)"
         matches = []
+        # 每次把一个文件读入内存
         for fp in files:
             try:
                 text = fp.read_text(encoding="utf-8", errors="ignore")
@@ -75,6 +79,7 @@ class GrepTool(Tool):
             return f"No matches found in scanned files.\n{scan_limit_msg}"
         return "No matches found."
 
+    # 无需实例化就可以直接调用 该方法不会访问或修改对象以及类的内部状态
     @staticmethod
     def _walk(root: Path, include: str | None) -> tuple[list[Path], bool]:
         """Walk dir tree, skipping junk dirs."""

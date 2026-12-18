@@ -10,7 +10,7 @@ vetoes the call with exit code 2; its stderr goes back to the model as the
 reason. Post hooks only observe. A hook that errors or hangs is skipped with
 a warning: hooks assist the loop, they never get to kill it.
 """
-
+# 工具执行前后的钩子
 import json
 import logging
 import subprocess

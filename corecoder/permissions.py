@@ -13,7 +13,7 @@ no callback), a mutating call is refused instead of blocking on input that
 can never arrive. The refusal travels back as an ordinary tool result, so
 the loop survives and the model can route around it.
 """
-
+# 工具权限管理
 import json
 import threading
 from pathlib import Path

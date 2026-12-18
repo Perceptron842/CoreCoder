@@ -1,5 +1,5 @@
 """Parse and discover project skills in .corecoder/skills/<name>/SKILL.md."""
-# 定义Skill数据结构，解析Markdown，校验字段 
+# 定义Skill数据结构，解析Markdown，校验字段
 
 import re
 from dataclasses import dataclass, field
@@ -11,6 +11,11 @@ class Skill:
     name: str
     description: str
     instructions: str
+
+
+def _validate_name(name: str) -> None:
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        raise ValueError("Skill name must contain lowercase letters or digits separated by optional hyphens")
 
 
 def parse_skill(text: str) -> Skill:
@@ -43,13 +48,30 @@ def parse_skill(text: str) -> Skill:
     for key in ("name", "description"):
         if key not in fields:
             raise ValueError(f"Missing field: {key}")
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", fields["name"]):
-        raise ValueError("Skill name must contain lowercase letters or digits separated by optional hyphens")
+    _validate_name(fields["name"])
 
     instructions = "\n".join(lines[index + 1 :]).strip("\n")
     if not instructions.strip():
         raise ValueError("Missing skill instructions")
     return Skill(fields["name"], fields["description"], instructions)
+
+
+def _read_skill(path: Path) -> Skill:
+    if path.resolve() != path:
+        raise ValueError("Linked skill directories or files are not supported")
+    if not path.is_file():
+        raise FileNotFoundError(f"Skill '{path.parent.name}' not found")
+    skill = parse_skill(path.read_text(encoding="utf-8"))
+    # 目录名是唯一标识，防止另一个目录声明同名技能并覆盖它。
+    if skill.name != path.parent.name:
+        raise ValueError(f"Skill name '{skill.name}' must match directory '{path.parent.name}'")
+    return skill
+
+
+def load_skill(project_root: Path, name: str) -> Skill:
+    """Read only the requested skill, validating the name before building a path."""
+    _validate_name(name)
+    return _read_skill(project_root.resolve() / ".corecoder" / "skills" / name / "SKILL.md")
 
 
 @dataclass
@@ -79,15 +101,10 @@ def discover_skills(project_root: Path) -> SkillRegistry:
         try:
             if not entry.is_dir():
                 continue
-            if path.resolve() != path:
-                raise ValueError("Linked skill directories or files are not supported")
-            if not path.is_file():
-                continue
-            skill = parse_skill(path.read_text(encoding="utf-8"))
-            # 目录名是唯一标识，防止另一个目录声明同名技能并覆盖它。
-            if skill.name != entry.name:
-                raise ValueError(f"Skill name '{skill.name}' must match directory '{entry.name}'")
+            skill = _read_skill(path)
             registry.skills[skill.name] = skill
+        except FileNotFoundError:
+            continue
         except (OSError, RuntimeError, ValueError) as exc:
             registry.errors[path] = str(exc)
     return registry

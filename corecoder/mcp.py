@@ -11,7 +11,7 @@ sharing consent, hooks and the main loop. A server that hangs or dies fails
 that one call as an ordinary error string; it never kills the loop.
 The REPL's /mcp shows each server's state and reconnects a dead one by hand.
 """
-
+# MCP¿Í»§¶Ë
 import atexit
 import json
 import logging

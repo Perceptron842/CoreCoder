@@ -6,7 +6,7 @@ Claude Code's BashTool is 1,143 lines. This is the distilled version:
 - Dangerous command detection
 - Working directory tracking (cd awareness)
 """
-
+# 执行命令
 import os
 import re
 import subprocess

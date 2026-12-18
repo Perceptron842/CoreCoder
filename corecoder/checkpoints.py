@@ -6,7 +6,7 @@ it did not exist). The stack persists to ~/.corecoder/checkpoints.json so
 /undo still reaches back into earlier sessions after a restart. Bash side
 effects are not tracked, only the two file-writing tools.
 """
-
+# 文件快照与回滚
 import base64
 import json
 from dataclasses import dataclass

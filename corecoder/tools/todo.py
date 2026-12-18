@@ -11,7 +11,7 @@ Sub-agents receive shallow copies of the parent's tools minus `agent`, with
 their own empty checklist. Parent and worker lists therefore stay independent
 without duplicating the tool implementation.
 """
-
+# 任务清单
 from typing import ClassVar
 
 from .base import Tool

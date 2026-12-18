@@ -1,5 +1,6 @@
 """File pattern matching."""
-
+# 匹配文件路径
+# 给它一个目录和匹配规则，它会返回匹配的文件路径列表，按修改时间排序，最新的在前面
 from pathlib import Path
 from typing import ClassVar
 
@@ -26,19 +27,22 @@ class GlobTool(Tool):
         },
         "required": ["pattern"],
     }
-
+    # 根据文件路径或名称搜索
     def execute(self, pattern: str, path: str = ".") -> str:
         try:
             base = Path(path).expanduser().resolve()
+            # 如果目录不存在或者传入的是文件，返回错误文字
             if not base.exists():
                 return f"Error: {path} not found"
             if not base.is_dir():
                 return f"Error: {path} is not a directory"
 
+            # 按照规则pattern搜索并收集匹配结果
             hits = list(base.glob(pattern))
-            # sort by mtime, newest first
+            # 按修改时间排序，最新的在前面
             hits.sort(key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
 
+            # 把结果转换成返回给模型的文字
             total = len(hits)
             shown = hits[:100]
             lines = [str(h) for h in shown]

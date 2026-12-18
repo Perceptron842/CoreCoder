@@ -1,5 +1,5 @@
 """MCP over Streamable HTTP; calls are never replayed automatically."""
-
+# MCP http´«Êä
 import http.client
 import json
 import time

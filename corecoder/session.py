@@ -3,7 +3,7 @@
 Claude Code maintains session state via QueryEngine (1295 lines).
 CoreCoder distills this to: JSON dump of messages + model config.
 """
-
+# 会话保存与恢复
 import json
 import re
 import time
