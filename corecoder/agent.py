@@ -26,6 +26,19 @@ from .tools.base import Tool
 from .tools.todo import TodoWriteTool
 
 
+def _empty_assistant(message: dict) -> bool:
+    """Old sessions can contain an empty final answer after an incomplete stream."""
+    if message.get("role") != "assistant" or message.get("tool_calls"):
+        return False
+    for key in ("content", "reasoning_content"):
+        value = message.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+        if value:
+            return False
+    return True
+
+
 class Agent:
     def __init__(
         self,
@@ -110,6 +123,8 @@ class Agent:
         return runner._run_turn(user_input, on_token, on_tool, on_reasoning, skill)
 
     def _run_turn(self, user_input: str, on_token, on_tool, on_reasoning, skill: Skill | None) -> str:
+        # Repair old in-memory or resumed history before compression and replay.
+        self.messages[:] = [m for m in self.messages if not _empty_assistant(m)]
         # 历史只记录命令和任务，技能正文仅用于本次调用。
         request = {"role": "user", "content": user_input}
         if skill is not None:
@@ -135,6 +150,10 @@ class Agent:
 
             # no tool calls -> LLM is done, return text
             if not resp.tool_calls:
+                if not (resp.content or "").strip():
+                    reason = getattr(resp, "finish_reason", None) or "unknown"
+                    hint = " Increase CORECODER_MAX_TOKENS and retry." if reason == "length" else ""
+                    raise RuntimeError(f"Model returned an empty response (finish_reason={reason}).{hint}")
                 self.messages.append(resp.message)
                 return resp.content
 
