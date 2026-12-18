@@ -12,6 +12,7 @@ which means it's done working and ready to report back.
 # agent主循环 负责并行工具执行
 
 import concurrent.futures
+import copy
 import inspect
 
 from .context import ContextManager
@@ -82,11 +83,33 @@ class Agent:
     # 将每一个工具实例转成大模型能够理解的工具描述
     def _tool_schemas(self) -> list[dict]:
         return [t.schema() for t in self.tools]
+
+    def _with_skill_tools(self, allowed: frozenset[str]) -> "Agent":
+        """Share the conversation, but restrict tool discovery and execution for one turn."""
+        scoped = copy.copy(self)
+        scoped.tools = []
+        for tool in self.tools:
+            if tool.name not in allowed:
+                continue
+            if isinstance(tool, AgentTool):
+                # 子 Agent 从父对象复制工具。绑定到本轮副本，避免恢复完整工具集。
+                tool = copy.copy(tool)
+                tool._parent_agent = scoped
+            scoped.tools.append(tool)
+        scoped._tool_by_name = {tool.name: tool for tool in scoped.tools}
+        scoped._system = system_prompt(scoped.tools)
+        return scoped
     
     # 处理用户的一次输入 参数分别代表：类对象本身、用户输入的任务、文本流式输出的回调函数、工具调用的回调函数、模型推理内容的回调函数
     # 回调函数就是将一个函数作为一个参数传递给另一个函数，在特定时机调用它
     def chat(self, user_input: str, on_token=None, on_tool=None, on_reasoning=None, *, skill: Skill | None = None) -> str:
         """Process one user message. May involve multiple LLM/tool rounds."""
+        runner = self
+        if skill is not None and skill.allowed_tools is not None:
+            runner = self._with_skill_tools(skill.allowed_tools)
+        return runner._run_turn(user_input, on_token, on_tool, on_reasoning, skill)
+
+    def _run_turn(self, user_input: str, on_token, on_tool, on_reasoning, skill: Skill | None) -> str:
         # 历史只记录命令和任务，技能正文仅用于本次调用。
         request = {"role": "user", "content": user_input}
         if skill is not None:
@@ -127,7 +150,7 @@ class Agent:
                     if on_tool:
                         on_tool(tc.name, tc.arguments)
                     # 执行hooks和权限检查，左边函数返回None表示通过，右边返回字符串表示拒绝执行，直接把字符串作为工具执行结果返回给模型 
-                    result = self._pre_hooks(tc) or self._permit(tc)
+                    result = self._check_tool(tc)
                     # 权限检查通过，就执行工具，并把执行结果返回给模型
                     if result is None:
                         result = self._exec_tool(tc)
@@ -177,6 +200,12 @@ class Agent:
         # restore the task before the remaining assistant/tool exchanges.
         first_call = next((i for i, m in enumerate(messages) if m.get("tool_calls")), len(messages))
         messages.insert(first_call, expanded)
+
+    def _check_tool(self, tc) -> str | None:
+        # Never invoke hooks or request consent for an unavailable tool, even under --yes.
+        if tc.name not in self._tool_by_name:
+            return f"Permission denied: unknown tool '{tc.name}' or tool unavailable for this turn."
+        return self._pre_hooks(tc) or self._permit(tc)
 
     def _pre_hooks(self, tc) -> str | None:
         """PreToolUse hooks, fired before consent. A string return blocks the
@@ -244,7 +273,7 @@ class Agent:
 
         # hooks and consent are settled up front on this thread: prompting
         # from pool workers would interleave several prompts on one terminal
-        results = [self._pre_hooks(tc) or self._permit(tc) for tc in tool_calls]
+        results = [self._check_tool(tc) for tc in tool_calls]
         # the tracked cwd is thread-local, so pool workers would otherwise
         # start from the launch directory: hand the session cwd in, and merge
         # any cd back in call order so the batch behaves like a sequence

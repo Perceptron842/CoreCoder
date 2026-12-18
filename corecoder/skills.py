@@ -11,6 +11,8 @@ class Skill:
     name: str
     description: str
     instructions: str
+    # None inherits the session's tools. An empty set disables all tools.
+    allowed_tools: frozenset[str] | None = None
 
 
 def _validate_name(name: str) -> None:
@@ -18,10 +20,20 @@ def _validate_name(name: str) -> None:
         raise ValueError("Skill name must contain lowercase letters or digits separated by optional hyphens")
 
 
+def _parse_allowed_tools(value: str) -> frozenset[str]:
+    if value == "[]":
+        return frozenset()
+    names = [name.strip() for name in value.split(",")]
+    if any(not re.fullmatch(r"[a-zA-Z0-9_-]+", name) for name in names):
+        raise ValueError("allowed-tools expects comma-separated tool names or []")
+    return frozenset(names)
+
+
 def parse_skill(text: str) -> Skill:
-    """Parse a plain name/description header followed by Markdown instructions.
+    """Parse a name/description header with optional allowed-tools, then Markdown.
 
     The header accepts one unquoted key: value per line, not general YAML.
+    Example: allowed-tools: read_file, glob, grep
     """
     lines = text.removeprefix("\ufeff").splitlines()
     if not lines or lines[0] != "---":
@@ -35,8 +47,8 @@ def parse_skill(text: str) -> Skill:
             continue
         key, separator, value = line.partition(":")
         key, value = key.strip(), value.strip()
-        if not separator or key not in {"name", "description"}:
-            raise ValueError(f"Expected name or description on line {index + 1}")
+        if not separator or key not in {"name", "description", "allowed-tools"}:
+            raise ValueError(f"Expected name, description or allowed-tools on line {index + 1}")
         if key in fields:
             raise ValueError(f"Duplicate field: {key}")
         if not value:
@@ -53,7 +65,8 @@ def parse_skill(text: str) -> Skill:
     instructions = "\n".join(lines[index + 1 :]).strip("\n")
     if not instructions.strip():
         raise ValueError("Missing skill instructions")
-    return Skill(fields["name"], fields["description"], instructions)
+    allowed = _parse_allowed_tools(fields["allowed-tools"]) if "allowed-tools" in fields else None
+    return Skill(fields["name"], fields["description"], instructions, allowed)
 
 
 def _read_skill(path: Path) -> Skill:
