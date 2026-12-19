@@ -222,6 +222,7 @@ README 只给方向，每条的代码细节第七篇接着讲。挑一个动手�
 /compact         手动压缩上下文
 /tokens          查看 token 用量和费用估算
 /reasoning       查看推理显示状态，用 /reasoning on 或 /reasoning off 切换
+/permissions     查看权限，用 /permissions full 或 /permissions ask 切换
 /diff            查看本次会话改过的文件
 /undo            撤销最近一次文件改动
 /plan            开关计划模式（只读摸底，再交出待批准的计划）
@@ -234,9 +235,11 @@ quit / exit      退出（Ctrl+C 取消当前回合）
 
 ## 权限
 
-只读工具（`read_file`、`glob`、`grep`、`todo_write`）模型一调就跑。会动手的那些（`edit_file`、`write_file`、`bash`，以及派生子 agent）先停下来等你点头，REPL 启动横幅里能看到当前是哪种模式：
+交互模式默认使用 `ask`。输入 `/permissions` 查看当前模式，输入提示符也会显示 `ask` 或 `full`。
 
-- REPL 里每次调用问一次：允许这一次、本工具一直允许、或者拒绝。「一直允许」按工具记下，写进 `~/.corecoder/permissions.json`，重启也有效；子 agent 继承同一层授权，活走到哪，许可跟到哪。
+- `/permissions ask` 恢复询问。读取文件、搜索、查询时间（`now`）和更新任务清单免确认。其他工具如 `bash`、`write_file`、`fetch_url` 会先询问。输入 `y` 允许一次，`n` 拒绝，`a` 始终允许该工具。单项授权保存在 `~/.corecoder/permissions.json`，切换模式和重启后仍有效。
+- `/permissions full` 开启本次会话的完全访问。已出现确认提示时，直接输入完整的 `full` 即可批准当前调用和后续调用。也可以用 `python -m corecoder --yes` 启动。命令执行、文件写入和联网等操作无需再次确认，请仅在可信项目中使用。重启后默认恢复询问。
+- 子 Agent 继承当前权限模式。计划模式、技能的工具白名单和钩子限制在完全访问下仍然有效。
 - 一次性模式（`-p`）没人可问，改动类调用当场被拒，拒绝理由作为普通工具结果回给模型：循环绝不会卡在等一个永远不会来的输入上。要全部预授权就加 `--yes`（脚本、CI 场景）。
 - 判断本身是 `permissions.py` 里的纯逻辑，终端只是塞进来一个提问回调。不用 TTY 也能单测授权逻辑，或者直接搬进你自己的嵌入场景。
 

@@ -222,6 +222,7 @@ Inside the REPL, `/help` lists everything; these are the ones you'll reach for:
 /compact         compact the context by hand
 /tokens          token usage and cost estimate
 /reasoning       show display status, or toggle with /reasoning on or /reasoning off
+/permissions     show the mode or switch with /permissions ask or /permissions full
 /diff            files changed this session
 /undo            revert the most recent file change
 /plan            toggle plan mode (read-only, then a plan to approve)
@@ -234,9 +235,11 @@ Session IDs are sanitized to safe characters before they become filenames, every
 
 ## Permissions
 
-Read-only tools (`read_file`, `glob`, `grep`, `todo_write`) run the moment the model asks. The mutating ones (`edit_file`, `write_file`, `bash`, and spawning a sub-agent) stop for consent first, and the REPL banner shows which mode you're in:
+The REPL starts in `ask` mode by default. Check the prompt or type `/permissions` to see the current mode.
 
-- In the REPL you get one prompt per call: allow once, always allow this tool, or deny. "Always" is remembered per tool and persists in `~/.corecoder/permissions.json` across restarts; a sub-agent inherits the same layer, so consent follows the work wherever it happens.
+- `/permissions ask` restores prompts. Reading files, searching, checking the time (`now`), and updating the checklist need no approval. Other tools such as `bash`, `write_file`, and `fetch_url` prompt first. Type `y` to approve once, `n` to deny, or `a` to always approve that tool. Per-tool grants in `~/.corecoder/permissions.json` survive mode changes and restarts.
+- `/permissions full` enables full access for the current session. At a pending approval prompt, type the whole word `full` to approve that call and subsequent calls. You can also start with `python -m corecoder --yes`. Commands, file writes, and network requests can proceed without further prompts. Use this only in trusted projects. A new session defaults to `ask`.
+- Sub-agents inherit the permission mode. Plan mode, skill tool allowlists, and hooks still apply in full access mode.
 - In one-shot mode (`-p`) there is nobody to ask, so a mutating call is refused on the spot and the refusal goes back to the model as an ordinary tool result: the loop never hangs on input that can't arrive. Pass `--yes` to approve everything up front (scripts, CI).
 - The decision itself is pure logic in `permissions.py`, with the terminal only supplying the prompt callback. You can unit-test consent without a TTY, or reuse the layer in your own embedding.
 

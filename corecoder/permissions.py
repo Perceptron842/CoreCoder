@@ -1,6 +1,6 @@
 """User consent for tool calls, distilled from Claude Code's permissions.
 
-The tools split in two. Read-only ones (read_file, glob, grep, todo_write)
+The tools split in two. Read-only ones (read_file, glob, grep, now, todo_write)
 run the moment the model asks; the mutating ones (edit_file, write_file,
 bash, and spawning a sub-agent) stop for a yes first. "Always allow" is
 remembered per tool, and the REPL passes a persist_path so the grant also
@@ -13,7 +13,7 @@ no callback), a mutating call is refused instead of blocking on input that
 can never arrive. The refusal travels back as an ordinary tool result, so
 the loop survives and the model can route around it.
 """
-# 工具权限管理
+# 宸ュ叿鏉冮檺绠＄悊
 import json
 import threading
 from pathlib import Path
@@ -25,10 +25,10 @@ class Permission:
     """Session-scoped consent state. No prompts itself: the CLI hands in
     `ask`, and the only I/O is the optional always-allow store."""
 
-    READ_ONLY = frozenset({"read_file", "glob", "grep", "todo_write"})
+    READ_ONLY = frozenset({"read_file", "glob", "grep", "now", "todo_write"})
 
     def __init__(self, ask=None, allow_all: bool = False, persist_path: Path | None = None):
-        # ask(tool_name, arguments) -> "once" | "always" | "deny"
+        # ask(tool_name, arguments) -> "once" | "always" | "full" | "deny"
         self.ask = ask
         self.allow_all = allow_all
         self._always: set[str] = set()
@@ -40,6 +40,11 @@ class Permission:
                 self._always = {t for t in saved.get("always", []) if isinstance(t, str)}
             except (OSError, ValueError, AttributeError):
                 pass  # a missing or corrupt store just means nothing granted yet
+
+    def set_full_access(self, enabled: bool) -> None:
+        """Switch this session only. Leave saved grants and the ask callback intact."""
+        with self._lock:
+            self.allow_all = enabled
 
     def check(self, tool_name: str, arguments: dict) -> str | None:
         """Decide one call. None lets it through; a string is the refusal
@@ -57,6 +62,9 @@ class Permission:
                 "tell the user the exact step so they can run it themselves."
             )
         verdict = self.ask(tool_name, arguments)
+        if verdict == "full":
+            self.set_full_access(True)
+            return None
         if verdict == "always":
             self._always.add(tool_name)
             self._save()

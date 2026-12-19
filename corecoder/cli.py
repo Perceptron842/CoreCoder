@@ -85,13 +85,11 @@ def main():
         temperature=config.temperature,
         max_tokens=config.max_tokens,
     )
-    # consent layer: ask in the REPL, refuse in one-shot mode, --yes skips it
-    if args.yes:
-        permission = Permission(allow_all=True)
-    elif args.prompt:
-        permission = Permission()
+    # Keep the REPL callback even under --yes so /permissions ask can restore it.
+    if args.prompt:
+        permission = Permission(allow_all=args.yes)
     else:
-        permission = Permission(ask=_ask_permission, persist_path=DEFAULT_STORE)
+        permission = Permission(ask=_ask_permission, allow_all=args.yes, persist_path=DEFAULT_STORE)
     agent = Agent(
         llm=llm,
         tools=[*ALL_TOOLS, *load_mcp_tools()],
@@ -123,11 +121,23 @@ def main():
     _repl(agent, config, show_reasoning=args.show_reasoning)
 
 
+def _permission_label(full: bool) -> str:
+    return "完全访问 (full)" if full else "询问 (ask)"
+
+
+def _show_permissions(full: bool):
+    console.print(f"当前权限：{_permission_label(full)}", style="bold yellow" if full else "cyan")
+    if full:
+        console.print("本次会话中的命令执行、文件写入等操作将自动批准。输入 /permissions ask 恢复询问。")
+    else:
+        console.print("只读和已选「始终允许」的工具免询问。输入 /permissions full 开启本次会话的完全访问。")
+
+
 def _ask_permission(tool_name: str, arguments: dict) -> str:
     """REPL consent prompt. Anything but a clear yes counts as a no."""
     console.print(f"\n[bold yellow]permission requested:[/] [cyan]{tool_name}[/cyan]({_brief(arguments)})")
     try:
-        answer = pt_prompt("  [y] allow once  [a] always allow this tool  [n] deny: ").strip().lower()
+        answer = pt_prompt("  [y] 允许一次  [a] 始终允许此工具  [n] 拒绝  [full] 本次会话完全访问：").strip().lower()
     except (EOFError, KeyboardInterrupt):
         console.print("[dim]denied[/dim]")
         return "deny"
@@ -135,6 +145,9 @@ def _ask_permission(tool_name: str, arguments: dict) -> str:
         return "once"
     if answer in ("a", "always"):
         return "always"
+    if answer == "full":
+        _show_permissions(True)
+        return "full"
     return "deny"
 
 
@@ -168,14 +181,15 @@ def _run_once(agent: Agent, prompt: str, *, show_reasoning: bool = False):
 
 def _repl(agent: Agent, config: Config, *, show_reasoning: bool = False):
     """Interactive read-eval-print loop."""
+    if agent.permission is None:
+        agent.permission = Permission(ask=_ask_permission)
     perm = agent.permission
-    mode = "auto-approve every tool call (--yes)" if (perm and perm.allow_all) else "ask before mutating tools"
     mcp_count = sum(1 for t in agent.tools if t.name.startswith("mcp__"))
     console.print(Panel(
         f"[bold]CoreCoder[/bold] v{__version__}\n"
         f"Model: [cyan]{config.model}[/cyan]"
         + (f"  Base: [dim]{config.base_url}[/dim]" if config.base_url else "")
-        + f"\nPermissions: [cyan]{mode}[/cyan]"
+        + f"\nPermissions: [cyan]{_permission_label(perm.allow_all)}[/cyan]  /permissions ask|full"
         + (f"\nHooks: [cyan]{len(agent.hooks.pre)} pre, {len(agent.hooks.post)} post[/cyan]"
            " from ~/.corecoder/hooks.json" if agent.hooks else "")
         + (f"\nMCP: [cyan]{mcp_count} tools[/cyan] from ~/.corecoder/mcp.json" if mcp_count else "")
@@ -199,8 +213,11 @@ def _repl(agent: Agent, config: Config, *, show_reasoning: bool = False):
 
     while True:
         try:
+            mode = "full" if perm.allow_all else "ask"
+            if agent.plan_mode:
+                mode = f"plan, {mode}"
             user_input = pt_prompt(
-                "You (plan) > " if agent.plan_mode else "You > ",
+                f"You ({mode}) > ",
                 history=history,
                 multiline=True,
                 key_bindings=kb,
@@ -304,6 +321,19 @@ def _repl(agent: Agent, config: Config, *, show_reasoning: bool = False):
 
         skill = None
         parts = user_input.split(maxsplit=2) if user_input.startswith("/") else []
+        if parts and parts[0] == "/permissions":
+            if len(parts) == 2 and parts[1].lower() in ("ask", "full"):
+                full = parts[1].lower() == "full"
+                if not full and perm.ask is None:
+                    perm.ask = _ask_permission
+                perm.set_full_access(full)
+            elif len(parts) > 1:
+                console.print("用法：/permissions ask 或 /permissions full")
+                continue
+            _show_permissions(perm.allow_all)
+            if agent.plan_mode:
+                console.print("计划模式仍然只读。")
+            continue
         if parts and parts[0] == "/reasoning":
             if len(parts) == 2 and parts[1].lower() in ("on", "off"):
                 show_reasoning = parts[1].lower() == "on"
@@ -419,6 +449,7 @@ def _show_help():
         "  /model         Show current model\n"
         "  /model <name>  Switch model mid-conversation\n"
         "  /reasoning     Show display status or use /reasoning on|off\n"
+        "  /permissions   查看权限，使用 /permissions ask 或 /permissions full 切换\n"
         "  /tokens        Show token usage\n"
         "  /compact       Compress conversation context\n"
         "  /diff          Show files modified this session\n"
